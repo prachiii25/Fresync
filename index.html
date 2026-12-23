@@ -354,6 +354,28 @@ const dialog = byId("image-dialog");
 let chapter = sample;
 let busy = false;
 let uploading = false;
+let hasTutorApi = false;
+let sampleTopicId;
+
+function updateChapterMode() {
+  if (chapter === sample) {
+    byId("mode").textContent = hasTutorApi ? "RAG mode" : "Sample chapter";
+    byId("composer-hint").textContent = hasTutorApi
+      ? "Answers use the chapter through local Ollama models"
+      : "Sample mode · Chapter-based answers to common questions";
+    return;
+  }
+  byId("mode").textContent = "Uploaded chapter";
+  byId("composer-hint").textContent = "Enter to send · Shift + Enter for a new line";
+}
+
+const apiReady = location.protocol === "file:"
+  ? Promise.resolve()
+  : fetch("/health", { signal: AbortSignal.timeout(2000) })
+    .then(response => response.ok ? response.json() : null)
+    .then(result => { hasTutorApi = result?.tutorApi === true; })
+    .catch(() => {})
+    .finally(updateChapterMode);
 
 function safeImage(url) {
   if (typeof url !== "string" || !url) return null;
@@ -398,7 +420,6 @@ function selectChapter(next) {
   const isSample = next === sample;
   document.title = next.title + " · AI Tutor";
   byId("breadcrumb").textContent = next.title;
-  byId("mode").textContent = isSample ? "Sample chapter" : "Uploaded chapter";
   byId("chapter-label").textContent = isSample ? "SCIENCE · CHAPTER 11" : "UPLOADED CHAPTER";
   const title = byId("welcome-title");
   title.textContent = isSample ? "Let’s talk about " : next.title;
@@ -417,7 +438,7 @@ function selectChapter(next) {
   byId("source-name").textContent = next.filename;
   byId("source-info").textContent = next.pages ? next.pages + (next.pages === 1 ? " page · PDF" : " pages · PDF") : "PDF";
   byId("composer-source").textContent = next.filename;
-  byId("composer-hint").textContent = isSample ? "Sample mode · Chapter-based answers to common questions" : "Enter to send · Shift + Enter for a new line";
+  updateChapterMode();
   question.placeholder = isSample ? "Ask a question about sound…" : "Ask a question about this chapter…";
   resetChat();
 }
@@ -449,7 +470,7 @@ async function api(path, options) {
   try {
     response = await fetch(path, options);
   } catch {
-    throw new Error("Can’t reach the tutor server. Run the frontend with the tutor API to use uploaded PDFs.");
+    throw new Error("Can’t reach the tutor server. Open this page through the FastAPI server to use RAG.");
   }
   const payload = await response.json().catch(() => null);
   if (!payload) throw new Error("The tutor API is unavailable. The sample chapter is ready to use.");
@@ -476,10 +497,22 @@ async function send(text) {
   addMessage("You", text);
   const reply = addMessage("AI Tutor", "Finding the relevant chapter material…");
   try {
-    const result = chapter === sample ? sampleAnswer(text) : await api("/chat", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ topicId: chapter.id, question: text }),
-    });
+    await apiReady;
+    let topicId = chapter.id;
+    if (chapter === sample && hasTutorApi) {
+      if (!sampleTopicId) {
+        reply.text.textContent = "Preparing the Sound chapter for retrieval…";
+        sampleTopicId = (await api("/sample", { method: "POST" })).topicId;
+        reply.text.textContent = "Finding the relevant chapter material…";
+      }
+      topicId = sampleTopicId;
+    }
+    const result = topicId
+      ? await api("/chat", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topicId, question: text }),
+      })
+      : sampleAnswer(text);
     if (typeof result.answer !== "string" || !result.answer.trim()) throw new Error("The tutor returned an empty answer.");
     reply.text.textContent = result.answer;
     if (result.image) {

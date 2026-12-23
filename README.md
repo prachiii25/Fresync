@@ -1,24 +1,60 @@
 # AI Tutor
 
-Open `index.html` in a browser or serve this directory with
-`python3 -m http.server 8000` and visit `http://localhost:8000`.
+A local study interface that uses a chapter PDF to answer questions and show
+one relevant diagram. The complete frontend lives in `index.html`.
 
-The built-in Sound chapter runs offline. Try the four starter questions or ask
-about the school bell, rubber band, vocal cords, ultrasound, or why sound needs
-a medium. Answers link to PDF pages and include an inline diagram when relevant.
-The diagram gallery opens full-size versions of the supplied illustrations.
+## Run the RAG tutor
 
-## Connect a tutor backend
+Use Python 3.10+ and Ollama. Start Ollama, then install the two models:
 
-Serve this frontend and its `assets/` directory from the same origin as the
-tutor API. With the handout’s FastAPI layout, copy this frontend into the
-server’s `static/` directory and serve `static/index.html` at `/`.
+```sh
+ollama pull mxbai-embed-large
+ollama pull llama3.2:3b
+```
 
-- `POST /upload` accepts multipart form data with a PDF in `file`. It returns
-  `{ "topicId": "...", "pages": 14 }`.
-- `POST /chat` accepts JSON with `topicId` and `question`. It returns `answer`,
-  optional `sources` with PDF page numbers, and an optional `image` with a
-  same-origin `url` and `title`.
+Install the Python dependencies and start the API from the repository root:
 
-The included sample uses curated explanations. Custom PDF indexing and model
-responses require the tutor API.
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python -m uvicorn server:app
+```
+
+Open <http://127.0.0.1:8000>. The first Sound question builds the local index.
+You can upload another text-based PDF up to 20 MB and 100 pages. Its answers
+use its own index. The six shipped diagrams belong to Sound. Opening
+`index.html` directly gives an offline sample with prepared answers.
+
+## Retrieval and citations
+
+1. PyMuPDF extracts text blocks, orders the columns, and filters repeated
+   lines and headers. Passages contain up to 125 words with 24-word overlap
+   and keep their one-based PDF page number.
+2. Ollama embeds the passages in batches. The API stores normalized vectors
+   and passages in local JSON files under `data/`.
+3. The tutor embeds the question and ranks passages by cosine similarity. It
+   takes the top four and declines when the best score falls below `MIN_SIM`.
+4. The system prompt in `rag.py` asks the model to use only the retrieved
+   passages and report which passage IDs support its answer. The server
+   validates those IDs and converts them to links to PDF pages.
+5. For Sound, the server embeds the descriptions and keywords from
+   `assets/diagrams.json`. It filters diagrams by the question's topic and
+   compares the remaining vectors with the question. A relevant diagram appears
+   with the answer. When its description scores substantially higher than the
+   closest PDF passage, the tutor answers directly from the diagram.
+
+Configure `OLLAMA_URL`, `EMBED_MODEL`, `CHAT_MODEL`, and `TUTOR_DATA_DIR` with
+environment variables if needed. The relevance cutoff was checked with the
+default embedding model on the Sound chapter. If you change models, rebuild
+uploaded indexes and evaluate the cutoffs again. With the defaults, an existing
+index is reused between restarts.
+
+## API
+
+- `POST /sample` loads or indexes the bundled Sound chapter.
+- `POST /upload` accepts a multipart PDF in `file`.
+- `POST /chat` accepts `topicId` and `question`, and returns `answer`, `sources`,
+  and an optional `image`.
+- `GET /images/{topicId}` lists the diagrams for a chapter.
+- `/docs` provides interactive API documentation.
