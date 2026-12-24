@@ -3,6 +3,10 @@
 A local study interface that uses a chapter PDF to answer questions and show
 one relevant diagram. The complete frontend lives in `index.html`.
 
+## Demo video
+
+[Watch the AI Tutor screen recording (52 seconds)](docs/ai-tutor-demo.mp4)
+
 ## Run the RAG tutor
 
 Use Python 3.10+ and Ollama. Start Ollama, then install the two models:
